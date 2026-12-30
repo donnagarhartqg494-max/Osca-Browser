@@ -38,6 +38,18 @@ class _BrowserPageState extends State<BrowserPage> {
   int current = 0, nextId = 0;
   bool library = false;
   String libraryType = 'bookmarks';
+  String searchEngine = 'DuckDuckGo';
+
+  static const searchEngines = <String, String>{
+    'Google': 'https://www.google.com/search?q=',
+    'Bing': 'https://www.bing.com/search?q=',
+    'DuckDuckGo': 'https://duckduckgo.com/?q=',
+    'Yahoo': 'https://search.yahoo.com/search?p=',
+    'Ecosia': 'https://www.ecosia.org/search?q=',
+    'Яндекс': 'https://yandex.com/search/?text=',
+  };
+
+  String get searchHome => searchEngines[searchEngine]!;
   TabData? get tab => tabs.isEmpty ? null : tabs[current];
 
   TabData? findTab(int id) {
@@ -58,6 +70,8 @@ class _BrowserPageState extends State<BrowserPage> {
     setState(() {
       history.addAll(p.getStringList('history') ?? []);
       bookmarks.addAll(p.getStringList('bookmarks') ?? []);
+      searchEngine = p.getString('searchEngine') ?? 'DuckDuckGo';
+      if (!searchEngines.containsKey(searchEngine)) searchEngine = 'DuckDuckGo';
     });
   }
 
@@ -65,6 +79,7 @@ class _BrowserPageState extends State<BrowserPage> {
     final p = await SharedPreferences.getInstance();
     await p.setStringList('history', history.take(300).toList());
     await p.setStringList('bookmarks', bookmarks);
+    await p.setString('searchEngine', searchEngine);
   }
 
   WebViewController makeWeb(int id) {
@@ -107,7 +122,7 @@ class _BrowserPageState extends State<BrowserPage> {
   void addTab() {
     final id = nextId++;
     final web = makeWeb(id);
-    final t = TabData(id, web, 'https://duckduckgo.com');
+    final t = TabData(id, web, searchHome);
     setState(() { tabs.add(t); current = tabs.length - 1; library = false; address.text = t.url; });
     web.loadRequest(Uri.parse(t.url));
   }
@@ -132,11 +147,11 @@ class _BrowserPageState extends State<BrowserPage> {
 
   String resolve(String raw) {
     final s = raw.trim();
-    if (s.isEmpty) return 'https://duckduckgo.com';
+    if (s.isEmpty) return searchHome;
     final u = Uri.tryParse(s);
     if (u != null && u.hasScheme && (u.scheme == 'https' || u.scheme == 'http')) return s;
     if (s.contains('.') && !s.contains(' ')) return 'https://$s';
-    return 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent(s)}';
+    return '${searchHome == 'https://duckduckgo.com' ? searchEngines[searchEngine] : searchEngines[searchEngine]}${Uri.encodeQueryComponent(s)}';
   }
 
   Future<void> go([String? value]) async {
@@ -226,7 +241,7 @@ class _BrowserPageState extends State<BrowserPage> {
         nav(saved ? Icons.bookmark : Icons.bookmark_border, 'Закладка', toggleBookmark, active: saved),
         nav(Icons.history, 'История', () => openLibrary('history')),
         nav(Icons.bookmarks_outlined, 'Закладки', () => openLibrary('bookmarks')),
-        if (desktop) nav(Icons.home_outlined, 'Домой', () => go('https://duckduckgo.com')),
+        if (desktop) nav(Icons.home_outlined, 'Домой', () => go(searchHome)),
         nav(Icons.more_horiz, 'Меню', showMenu),
       ]));
   }
@@ -244,8 +259,30 @@ class _BrowserPageState extends State<BrowserPage> {
         ListTile(leading: const Icon(Icons.history), title: const Text('История'), onTap: () { Navigator.pop(context); openLibrary('history'); }),
         ListTile(leading: const Icon(Icons.bookmarks), title: const Text('Закладки'), onTap: () { Navigator.pop(context); openLibrary('bookmarks'); }),
         ListTile(leading: const Icon(Icons.add), title: const Text('Новая вкладка'), onTap: () { Navigator.pop(context); addTab(); }),
+        ListTile(leading: const Icon(Icons.search), title: const Text('Поисковая система'), subtitle: Text(searchEngine), onTap: () { Navigator.pop(context); showSearchSettings(); }),
         ListTile(leading: const Icon(Icons.delete_sweep), title: const Text('Очистить историю'), onTap: () async { Navigator.pop(context); setState(history.clear); await save(); }),
       ])));
+  }
+
+  void showSearchSettings() {
+    showModalBottomSheet(context: context, backgroundColor: panel, showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(builder: (context, setSheetState) =>
+        SafeArea(child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Поисковая система', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            const Text('Используется для поиска по тексту из адресной строки.', style: TextStyle(color: muted, fontSize: 13)),
+            const SizedBox(height: 8),
+            ...searchEngines.keys.map((name) => RadioListTile<String>(
+              value: name, groupValue: searchEngine, activeColor: orange, title: Text(name),
+              onChanged: (value) async {
+                if (value == null) return;
+                setState(() => searchEngine = value);
+                setSheetState(() {});
+                await save();
+              })),
+            const SizedBox(height: 4),
+          ]))));
   }
 
   Widget libraryPanel() {
