@@ -1,0 +1,271 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:webview_all/webview_all.dart';
+
+const orange = Color(0xFFFF914D), bg = Color(0xFF101114), panel = Color(0xFF1A1C21), muted = Color(0xFF9699A3);
+
+void main() => runApp(const OscaApp());
+
+class OscaApp extends StatelessWidget {
+  const OscaApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Osca Browser', debugShowCheckedModeBanner: false,
+    theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: bg,
+      colorScheme: const ColorScheme.dark(primary: orange, secondary: orange, surface: panel), useMaterial3: true),
+    home: const BrowserPage(),
+  );
+}
+
+class TabData {
+  TabData(this.id, this.web, this.url);
+  final int id;
+  final WebViewController web;
+  String url, title = 'Новая вкладка';
+  int progress = 0;
+  bool loading = false;
+}
+
+class BrowserPage extends StatefulWidget {
+  const BrowserPage({super.key});
+  @override
+  State<BrowserPage> createState() => _BrowserPageState();
+}
+
+class _BrowserPageState extends State<BrowserPage> {
+  final tabs = <TabData>[], history = <String>[], bookmarks = <String>[];
+  final address = TextEditingController();
+  int current = 0, nextId = 0;
+  bool library = false;
+  String libraryType = 'bookmarks';
+  TabData? get tab => tabs.isEmpty ? null : tabs[current];
+
+  TabData? findTab(int id) {
+    for (final item in tabs) { if (item.id == id) return item; }
+    return null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    loadSaved();
+    addTab();
+  }
+
+  Future<void> loadSaved() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      history.addAll(p.getStringList('history') ?? []);
+      bookmarks.addAll(p.getStringList('bookmarks') ?? []);
+    });
+  }
+
+  Future<void> save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('history', history.take(300).toList());
+    await p.setStringList('bookmarks', bookmarks);
+  }
+
+  WebViewController makeWeb(int id) {
+    late final WebViewController web;
+    web = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(NavigationDelegate(
+        onProgress: (v) {
+          final t = findTab(id);
+          if (t == null || !mounted) return;
+          setState(() { t.progress = v; t.loading = v < 100; });
+        },
+        onPageStarted: (url) {
+          final t = findTab(id);
+          if (t == null || !mounted) return;
+          setState(() { t.url = url; t.loading = true; t.progress = 0; });
+        },
+        onPageFinished: (url) async {
+          final t = findTab(id);
+          if (t == null || !mounted) return;
+          final title = await web.getTitle();
+          if (!mounted) return;
+          setState(() {
+            t.url = url; t.title = (title == null || title.isEmpty) ? url : title;
+            t.loading = false; t.progress = 100;
+            if (tabs[current].id == id) address.text = url;
+            if (url.startsWith('http')) { history.remove(url); history.insert(0, url); }
+          });
+          save();
+        },
+        onWebResourceError: (e) {
+          if (!mounted || e.isForMainFrame == false) return;
+          final t = findTab(id);
+          if (t != null) setState(() => t.loading = false);
+        },
+      ));
+    return web;
+  }
+
+  void addTab() {
+    final id = nextId++;
+    final web = makeWeb(id);
+    final t = TabData(id, web, 'https://duckduckgo.com');
+    setState(() { tabs.add(t); current = tabs.length - 1; library = false; address.text = t.url; });
+    web.loadRequest(Uri.parse(t.url));
+  }
+
+  void selectTab(int i) {
+    if (i < 0 || i >= tabs.length) return;
+    setState(() { current = i; address.text = tabs[i].url; library = false; });
+  }
+
+  void closeTab(int i) {
+    if (tabs.length == 1) {
+      setState(() { tabs.clear(); current = 0; });
+      addTab(); return;
+    }
+    setState(() {
+      tabs.removeAt(i);
+      if (current >= tabs.length) current = tabs.length - 1;
+      else if (i < current) current--;
+      address.text = tabs[current].url;
+    });
+  }
+
+  String resolve(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return 'https://duckduckgo.com';
+    final u = Uri.tryParse(s);
+    if (u != null && u.hasScheme && (u.scheme == 'https' || u.scheme == 'http')) return s;
+    if (s.contains('.') && !s.contains(' ')) return 'https://$s';
+    return 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent(s)}';
+  }
+
+  Future<void> go([String? value]) async {
+    final t = tab;
+    if (t == null) return;
+    final url = resolve(value ?? address.text);
+    FocusScope.of(context).unfocus();
+    setState(() { t.url = url; t.loading = true; t.progress = 0; library = false; });
+    address.text = url;
+    await t.web.loadRequest(Uri.parse(url));
+  }
+
+  Future<void> back() async { final t = tab; if (t != null && await t.web.canGoBack()) await t.web.goBack(); }
+  Future<void> forward() async { final t = tab; if (t != null && await t.web.canGoForward()) await t.web.goForward(); }
+  Future<void> toggleBookmark() async {
+    final t = tab;
+    if (t == null || !t.url.startsWith('http')) return;
+    setState(() { bookmarks.contains(t.url) ? bookmarks.remove(t.url) : bookmarks.insert(0, t.url); });
+    await save();
+  }
+
+  @override
+  void dispose() { address.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final desktop = MediaQuery.sizeOf(context).width > 700;
+    return Scaffold(body: SafeArea(child: Column(children: [
+      topBar(desktop),
+      if (tab?.loading == true)
+        LinearProgressIndicator(minHeight: 2, value: tab!.progress == 0 ? null : tab!.progress / 100, backgroundColor: panel, color: orange)
+      else const SizedBox(height: 2),
+      Expanded(child: Stack(children: [
+        if (tabs.isNotEmpty) IndexedStack(index: current, children: tabs.map((t) => WebViewWidget(controller: t.web)).toList()),
+        if (library) libraryPanel(),
+      ])),
+      bottomBar(desktop),
+    ])));
+  }
+
+  Widget topBar(bool desktop) => Container(
+    color: bg, padding: EdgeInsets.fromLTRB(desktop ? 16 : 9, 8, desktop ? 16 : 9, 9),
+    child: Column(children: [
+      Row(children: [
+        Container(width: 34, height: 34, decoration: BoxDecoration(color: orange, borderRadius: BorderRadius.circular(11)),
+          child: const Icon(Icons.public, color: Color(0xFF17120E), size: 22)),
+        if (desktop) ...[const SizedBox(width: 10), const Text('Osca', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+          const Text(' Browser', style: TextStyle(color: muted, fontSize: 17)), const SizedBox(width: 22)]
+        else const SizedBox(width: 9),
+        Expanded(child: Container(height: 43,
+          decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white.withValues(alpha: .07))),
+          child: Row(children: [
+            const SizedBox(width: 12), const Icon(Icons.search, color: muted, size: 19), const SizedBox(width: 8),
+            Expanded(child: TextField(controller: address, keyboardType: TextInputType.url, textInputAction: TextInputAction.go,
+              autocorrect: false, style: const TextStyle(fontSize: 14),
+              decoration: const InputDecoration(hintText: 'Поиск или адрес сайта', hintStyle: TextStyle(color: muted), border: InputBorder.none, isDense: true),
+              onSubmitted: (_) => go())),
+            IconButton(onPressed: () => go(), icon: const Icon(Icons.arrow_forward, color: orange, size: 19)),
+          ]))),
+        const SizedBox(width: 7), IconButton(tooltip: 'Новая вкладка', onPressed: addTab, icon: const Icon(Icons.add)),
+      ]),
+      const SizedBox(height: 8),
+      SizedBox(height: 34, child: ListView.separated(scrollDirection: Axis.horizontal, itemCount: tabs.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (_, i) {
+          final t = tabs[i]; final active = i == current;
+          return GestureDetector(onTap: () => selectTab(i), child: Container(
+            constraints: const BoxConstraints(maxWidth: 190, minWidth: 105), padding: const EdgeInsets.only(left: 10, right: 5),
+            decoration: BoxDecoration(color: active ? const Color(0xFF292B31) : panel, borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: active ? orange.withValues(alpha: .55) : Colors.white.withValues(alpha: .05))),
+            child: Row(children: [
+              Icon(Icons.language, size: 14, color: active ? orange : muted), const SizedBox(width: 6),
+              Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: active ? Colors.white : muted))),
+              InkWell(onTap: () => closeTab(i), child: const Padding(padding: EdgeInsets.all(5), child: Icon(Icons.close, size: 13, color: muted))),
+            ])));
+        })),
+    ]),
+  );
+
+  Widget bottomBar(bool desktop) {
+    final saved = tab != null && bookmarks.contains(tab!.url);
+    return Container(height: 58, padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: const BoxDecoration(color: bg, border: Border(top: BorderSide(color: Color(0x1FFFFFFF)))),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+        nav(Icons.arrow_back, 'Назад', back), nav(Icons.arrow_forward, 'Вперёд', forward),
+        nav(Icons.refresh, 'Обновить', () => tab?.web.reload()),
+        nav(saved ? Icons.bookmark : Icons.bookmark_border, 'Закладка', toggleBookmark, active: saved),
+        nav(Icons.history, 'История', () => openLibrary('history')),
+        nav(Icons.bookmarks_outlined, 'Закладки', () => openLibrary('bookmarks')),
+        if (desktop) nav(Icons.home_outlined, 'Домой', () => go('https://duckduckgo.com')),
+        nav(Icons.more_horiz, 'Меню', showMenu),
+      ]));
+  }
+
+  Widget nav(IconData icon, String label, VoidCallback action, {bool active = false}) =>
+    Tooltip(message: label, child: IconButton(onPressed: action, visualDensity: VisualDensity.compact,
+      icon: Icon(icon, color: active ? orange : muted, size: 21)));
+
+  void openLibrary(String type) => setState(() { libraryType = type; library = true; });
+
+  void showMenu() {
+    showModalBottomSheet(context: context, backgroundColor: panel, showDragHandle: true,
+      builder: (context) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Icons.home), title: const Text('Домой'), onTap: () { Navigator.pop(context); go('https://duckduckgo.com'); }),
+        ListTile(leading: const Icon(Icons.history), title: const Text('История'), onTap: () { Navigator.pop(context); openLibrary('history'); }),
+        ListTile(leading: const Icon(Icons.bookmarks), title: const Text('Закладки'), onTap: () { Navigator.pop(context); openLibrary('bookmarks'); }),
+        ListTile(leading: const Icon(Icons.add), title: const Text('Новая вкладка'), onTap: () { Navigator.pop(context); addTab(); }),
+        ListTile(leading: const Icon(Icons.delete_sweep), title: const Text('Очистить историю'), onTap: () async { Navigator.pop(context); setState(history.clear); await save(); }),
+      ])));
+  }
+
+  Widget libraryPanel() {
+    final items = libraryType == 'history' ? history : bookmarks;
+    return Container(color: bg, padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Text(libraryType == 'history' ? 'История' : 'Закладки', style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
+        const Spacer(), IconButton(onPressed: () => setState(() => library = false), icon: const Icon(Icons.close, color: muted)),
+      ]),
+      const SizedBox(height: 12),
+      Expanded(child: items.isEmpty ? const Center(child: Text('Пока здесь пусто', style: TextStyle(color: muted)))
+        : ListView.separated(itemCount: items.length, separatorBuilder: (_, __) => const Divider(color: Color(0x1FFFFFFF)),
+          itemBuilder: (_, i) {
+            final url = items[i];
+            return ListTile(contentPadding: EdgeInsets.zero,
+              leading: const CircleAvatar(backgroundColor: panel, child: Icon(Icons.language, color: orange)),
+              title: Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () { setState(() => library = false); go(url); },
+              trailing: IconButton(icon: const Icon(Icons.close, color: muted, size: 18), onPressed: () async { setState(() => items.removeAt(i)); await save(); }));
+          })),
+    ]));
+  }
+}
