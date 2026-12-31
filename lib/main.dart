@@ -38,6 +38,7 @@ class _BrowserPageState extends State<BrowserPage> {
   int current = 0, nextId = 0;
   bool library = false;
   String libraryType = 'bookmarks';
+  final Map<String, bool> plugins = {'adBlock': false, 'darkSites': false, 'cookieBanners': false};
   String searchEngine = 'DuckDuckGo';
 
   static const searchEngines = <String, String>{
@@ -71,6 +72,9 @@ class _BrowserPageState extends State<BrowserPage> {
       history.addAll(p.getStringList('history') ?? []);
       bookmarks.addAll(p.getStringList('bookmarks') ?? []);
       searchEngine = p.getString('searchEngine') ?? 'DuckDuckGo';
+      plugins['adBlock'] = p.getBool('plugin_adBlock') ?? false;
+      plugins['darkSites'] = p.getBool('plugin_darkSites') ?? false;
+      plugins['cookieBanners'] = p.getBool('plugin_cookieBanners') ?? false;
       if (!searchEngines.containsKey(searchEngine)) searchEngine = 'DuckDuckGo';
     });
   }
@@ -80,6 +84,7 @@ class _BrowserPageState extends State<BrowserPage> {
     await p.setStringList('history', history.take(300).toList());
     await p.setStringList('bookmarks', bookmarks);
     await p.setString('searchEngine', searchEngine);
+    for (final entry in plugins.entries) { await p.setBool('plugin_${entry.key}', entry.value); }
   }
 
   WebViewController makeWeb(int id) {
@@ -255,35 +260,119 @@ class _BrowserPageState extends State<BrowserPage> {
   void showMenu() {
     showModalBottomSheet(context: context, backgroundColor: panel, showDragHandle: true,
       builder: (context) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(leading: const Icon(Icons.home), title: const Text('Домой'), onTap: () { Navigator.pop(context); go('https://duckduckgo.com'); }),
+        ListTile(leading: const Icon(Icons.home), title: const Text('Домой'), onTap: () { Navigator.pop(context); go(searchHome); }),
         ListTile(leading: const Icon(Icons.history), title: const Text('История'), onTap: () { Navigator.pop(context); openLibrary('history'); }),
         ListTile(leading: const Icon(Icons.bookmarks), title: const Text('Закладки'), onTap: () { Navigator.pop(context); openLibrary('bookmarks'); }),
         ListTile(leading: const Icon(Icons.add), title: const Text('Новая вкладка'), onTap: () { Navigator.pop(context); addTab(); }),
+        ListTile(leading: const Icon(Icons.extension_outlined), title: const Text('Плагины'), subtitle: const Text('Встроенные дополнения'), onTap: () { Navigator.pop(context); showPlugins(); }),
         ListTile(leading: const Icon(Icons.search), title: const Text('Поисковая система'), subtitle: Text(searchEngine), onTap: () { Navigator.pop(context); showSearchSettings(); }),
         ListTile(leading: const Icon(Icons.delete_sweep), title: const Text('Очистить историю'), onTap: () async { Navigator.pop(context); setState(history.clear); await save(); }),
       ])));
   }
 
   void showSearchSettings() {
-    showModalBottomSheet(context: context, backgroundColor: panel, showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(builder: (context, setSheetState) =>
-        SafeArea(child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Поисковая система', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            const Text('Используется для поиска по тексту из адресной строки.', style: TextStyle(color: muted, fontSize: 13)),
-            const SizedBox(height: 8),
-            ...searchEngines.keys.map((name) => RadioListTile<String>(
-              value: name, groupValue: searchEngine, activeColor: orange, title: Text(name),
-              onChanged: (value) async {
-                if (value == null) return;
-                setState(() => searchEngine = value);
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: panel,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              children: [
+                const Text('Поисковая система', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                const Text('Поисковик для запросов из адресной строки.', style: TextStyle(color: muted, fontSize: 13)),
+                const SizedBox(height: 8),
+                ...searchEngines.keys.map((name) => RadioListTile<String>(
+                  value: name,
+                  groupValue: searchEngine,
+                  activeColor: orange,
+                  title: Text(name),
+                  onChanged: (value) async {
+                    if (value == null) return;
+                    setState(() => searchEngine = value);
+                    setSheetState(() {});
+                    await save();
+                  },
+                )),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void showPlugins() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: panel,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          Widget pluginTile(String key, String title, String subtitle, IconData icon) {
+            return SwitchListTile(
+              secondary: Icon(icon, color: orange),
+              title: Text(title),
+              subtitle: Text(subtitle, style: const TextStyle(color: muted, fontSize: 12)),
+              value: plugins[key] ?? false,
+              activeThumbColor: orange,
+              onChanged: (enabled) async {
+                setState(() => plugins[key] = enabled);
                 setSheetState(() {});
                 await save();
-              })),
-            const SizedBox(height: 4),
-          ]))));
+                final activeTab = tab;
+                if (activeTab != null) {
+                  await activeTab.web.runJavaScript(pluginScript);
+                }
+              },
+            );
+          }
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              children: [
+                const Text('Плагины Osca', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                const Text('Встроенные дополнения браузера. Настройки сохраняются.', style: TextStyle(color: muted, fontSize: 13)),
+                const SizedBox(height: 8),
+                pluginTile('adBlock', 'Блокировщик рекламы', 'Скрывает известные рекламные элементы на страницах.', Icons.block),
+                pluginTile('darkSites', 'Тёмный режим сайтов', 'Добавляет тёмное оформление страниц.', Icons.dark_mode),
+                pluginTile('cookieBanners', 'Скрытие cookie-баннеров', 'Пытается скрывать типовые уведомления о cookie.', Icons.cookie_outlined),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
+
+  String get pluginScript => '''
+    (() => {
+      const id = 'osca-browser-addons';
+      document.getElementById(id)?.remove();
+      const css = [];
+      if (${plugins['adBlock'] == true}) css.push(
+        '[class*="ad-banner"], [id*="ad-banner"], [class*="advertisement"], [aria-label*="advertisement" i], ins.adsbygoogle { display:none !important; }'
+      );
+      if (${plugins['darkSites'] == true}) css.push(
+        'html { filter: invert(0.9) hue-rotate(180deg) !important; background:#111 !important; } img, video, picture, canvas, svg { filter: invert(1) hue-rotate(180deg) !important; }'
+      );
+      if (${plugins['cookieBanners'] == true}) css.push(
+        '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i] { display:none !important; }'
+      );
+      if (css.length) {
+        const style = document.createElement('style');
+        style.id = id;
+        style.textContent = css.join('\\n');
+        document.documentElement.appendChild(style);
+      }
+    })();
+  ''';
 
   Widget libraryPanel() {
     final items = libraryType == 'history' ? history : bookmarks;
