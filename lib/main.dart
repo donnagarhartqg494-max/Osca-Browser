@@ -216,7 +216,8 @@ class _BrowserPageState extends State<BrowserPage> {
               onSubmitted: (_) => go())),
             IconButton(onPressed: () => go(), icon: const Icon(Icons.arrow_forward, color: orange, size: 19)),
           ]))),
-        const SizedBox(width: 7), IconButton(tooltip: 'Новая вкладка', onPressed: addTab, icon: const Icon(Icons.add)),
+        const SizedBox(width: 4), IconButton(tooltip: 'Настройки', onPressed: showSettings, icon: const Icon(Icons.settings_outlined, color: orange)),
+        IconButton(tooltip: 'Новая вкладка', onPressed: addTab, icon: const Icon(Icons.add)),
       ]),
       const SizedBox(height: 8),
       SizedBox(height: 34, child: ListView.separated(scrollDirection: Axis.horizontal, itemCount: tabs.length,
@@ -260,6 +261,7 @@ class _BrowserPageState extends State<BrowserPage> {
   void showMenu() {
     showModalBottomSheet(context: context, backgroundColor: panel, showDragHandle: true,
       builder: (context) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Icons.settings), title: const Text('Настройки'), subtitle: const Text('Параметры браузера'), onTap: () { Navigator.pop(context); showSettings(); }),
         ListTile(leading: const Icon(Icons.home), title: const Text('Домой'), onTap: () { Navigator.pop(context); go(searchHome); }),
         ListTile(leading: const Icon(Icons.history), title: const Text('История'), onTap: () { Navigator.pop(context); openLibrary('history'); }),
         ListTile(leading: const Icon(Icons.bookmarks), title: const Text('Закладки'), onTap: () { Navigator.pop(context); openLibrary('bookmarks'); }),
@@ -268,6 +270,69 @@ class _BrowserPageState extends State<BrowserPage> {
         ListTile(leading: const Icon(Icons.search), title: const Text('Поисковая система'), subtitle: Text(searchEngine), onTap: () { Navigator.pop(context); showSearchSettings(); }),
         ListTile(leading: const Icon(Icons.delete_sweep), title: const Text('Очистить историю'), onTap: () async { Navigator.pop(context); setState(history.clear); await save(); }),
       ])));
+  }
+
+  void showSettings() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: panel,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+          children: [
+            const Text('Настройки Osca Browser', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 5),
+            const Text('Управляй внешним видом и поведением браузера.', style: TextStyle(color: muted, fontSize: 13)),
+            const SizedBox(height: 18),
+            const Text('ОСНОВНЫЕ', style: TextStyle(color: orange, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.search, color: orange),
+              title: const Text('Поисковая система'),
+              subtitle: Text(searchEngine),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () { Navigator.pop(sheetContext); showSearchSettings(); },
+            ),
+            const Divider(color: Color(0x1FFFFFFF)),
+            const SizedBox(height: 8),
+            const Text('ДОПОЛНЕНИЯ', style: TextStyle(color: orange, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.extension_outlined, color: orange),
+              title: const Text('Плагины'),
+              subtitle: Text('${plugins.values.where((v) => v).length} включено'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () { Navigator.pop(sheetContext); showPlugins(); },
+            ),
+            const Divider(color: Color(0x1FFFFFFF)),
+            const SizedBox(height: 8),
+            const Text('ДАННЫЕ', style: TextStyle(color: orange, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.delete_sweep_outlined, color: muted),
+              title: const Text('Очистить историю'),
+              subtitle: Text('${history.length} записей'),
+              onTap: () async {
+                setState(history.clear);
+                await save();
+                if (sheetContext.mounted) Navigator.pop(sheetContext);
+              },
+            ),
+            const Divider(color: Color(0x1FFFFFFF)),
+            const SizedBox(height: 8),
+            const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.info_outline, color: muted),
+              title: Text('О браузере'),
+              subtitle: Text('Osca Browser · Beta'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void showSearchSettings() {
